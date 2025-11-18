@@ -1,0 +1,13 @@
+# Ignore RStudio garbage
+.Rproj.user/
+.Rhistory
+.RData
+
+# Ignore everything by default
+/*
+
+# Except these:
+!.gitignore
+!/*.Rproj
+!scripts/
+!scripts/**

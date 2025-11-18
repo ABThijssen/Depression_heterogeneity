@@ -1,0 +1,291 @@
+#############################
+## 7. Run rg
+## Script for GDVIS paper
+## Created by: AB Thijssen
+#############################
+
+Run the following commands in the terminal:
+```{bash}
+
+Rscript create_rg_commands.R
+
+bash run_rg_subsub.sh
+bash run_rg_wcontrols.sh
+bash run_rg_subsub_wcontrols.sh
+bash run_rg_allcases_rels.sh
+bash run_rg_subsub_unrels.sh
+bash run_rg_wcontrols_unrels.sh
+bash run_rg_subsub_wcontrols_unrels.sh
+bash run_rg_allcases_rels_unrels.sh
+bash run_rg_subsub_rels_unrels.sh
+bash run_rg_wcontrols_rels_unrels.sh
+bash run_rg_ext.sh
+bash run_rg_subsub_ext.sh
+bash run_rg_wcontrols_ext.sh
+bash run_rg_allcases_ext.sh
+
+```
+
+
+These scripts need to be on Snellius:
+- create_rg_commands.R
+
+
+create_rg_commands.R
+```{r}
+library(stringr)
+library(dplyr)
+library(tidyr)
+
+# List the files
+subsub_list <- list.files(path = "subsub/rels", pattern = glob2rx("*.sumstats.gz"),full.names=T)
+wcontrols_list <- list.files(path = "wcontrols/rels", pattern = glob2rx("*.sumstats.gz"),full.names=T)
+allcases_list <- list.files(path = "allcases/rels", pattern = glob2rx("*.sumstats.gz"),full.names=T)
+subsub_list_unrels <- list.files(path = "subsub/unrels", pattern = glob2rx("*.sumstats.gz"),full.names=T)
+wcontrols_list_unrels <- list.files(path = "wcontrols/unrels", pattern = glob2rx("*.sumstats.gz"),full.names=T)
+allcases_list_unrels <- list.files(path = "allcases/unrels", pattern = glob2rx("*.sumstats.gz"),full.names=T)
+external_trait_list <- list.files(path = "external_traits", pattern = glob2rx("*.sumstats.gz"),full.names=T)
+
+
+# Function to generate rg bash commands
+generate_command <- function(list1, list2) {
+  
+  # Code for Slurm info
+  slurm_info <- c(
+    "#!/bin/bash",
+    "#SBATCH --job-name=\"rg\"",
+    "#SBATCH --nodes=1",
+    "#SBATCH --ntasks=1",
+    "#SBATCH --time=10:00:00",
+    "#SBATCH --partition=rome",
+    "#SBATCH --cpus-per-task=16",
+    "#SBATCH --output=\"rg\"")
+  
+  # Code to get python to work
+  load_python <- c(
+    'eval "$(conda shell.bash hook)"',
+    "conda activate /gpfs/work5/0/gusr0487/anaconda2/envs/ldsc",
+    "module purge")
+  
+  # make new bash script
+  bash_script <- c(slurm_info, "", load_python)
+  
+  # loop over files
+  for (i in 1:length(list1)) {
+   
+  trait1 <- list1[[i]]
+  
+  # For all traits, loop over all other traits in the list
+  for (j in 1:length(list2)) {
+    
+    trait2 <- list2[[j]]
+    
+    # Create output name
+    parts_trait1 <- unlist(strsplit(trait1, "/"))
+    trait1_name <- tail(parts_trait1, n=1)
+    parts_trait2 <- unlist(strsplit(trait2, "/"))
+    trait2_name <- tail(parts_trait2, n=1)
+    out <- paste0("rg/rg.", trait1_name, ".vs.", trait2_name)  
+    
+    # Generate LDSC rg command  
+    bash_command <- paste(
+      paste0("if [ ! -f ", out, ".log ]; then"),
+      "ldsc/ldsc.py \\",
+      paste0("--rg ", trait1, ",", trait2, " \\"),
+      "--ref-ld-chr ldsc/eur_w_ld_chr/ \\",
+      "--w-ld-chr ldsc/eur_w_ld_chr/ \\",
+      paste0("--out ", out),
+      "fi",  # Closing the `if` statement
+      sep = "\n"  # Ensuring each part is on a new line
+    )
+    
+    # Add bash command for this subgroup to the bash code
+    bash_script <- c(bash_script, "", bash_command)
+    
+  }
+} 
+  return(bash_script)
+}
+
+
+# Function to generate allcases rg bash commands (only similar phenotypes need to be compared)
+generate_command_allcases_vs_rest <- function(list1, list2, list3) {
+  
+  # Code for Slurm info
+  slurm_info <- c(
+    "#!/bin/bash",
+    "#SBATCH --job-name=\"rg\"",
+    "#SBATCH --nodes=1",
+    "#SBATCH --ntasks=1",
+    "#SBATCH --time=10:00:00",
+    "#SBATCH --partition=rome",
+    "#SBATCH --cpus-per-task=16",
+    "#SBATCH --output=\"rg\"")
+  
+  # Code to get python to work
+  load_python <- c(
+    'eval "$(conda shell.bash hook)"',
+    "conda activate /gpfs/work5/0/gusr0487/anaconda2/envs/ldsc",
+    "module purge")
+  
+  # make new bash script
+  bash_script <- c(slurm_info, "", load_python)
+
+# Make complete list of all to be compared against
+complete_list <- c(list1,list2, list3)
+
+# Loop over allcases 
+for (i in 1:length(list1)) {
+  
+  trait1 <- list1[[i]]
+  
+  # For all traits, loop over all other traits in the list
+  for (j in 1:length(complete_list)) {
+    
+    trait2 <- complete_list[[j]]
+    
+    # Match traits
+    parts_trait1 <- unlist(strsplit(trait1, "/"))
+    trait1_name <- tail(parts_trait1, n=1)
+    trait_1_name_subgroup <- str_extract(trait1_name, "(?<=rels\\.).*?(?=\\.LDSC\\.sumstats\\.gz)")
+    parts_trait2 <- unlist(strsplit(trait2, "/"))
+    trait2_name <- tail(parts_trait2, n=1)
+    trait_2_name_subgroup <- str_extract(trait2_name, "(?<=rels\\.).*?(?=\\.LDSC\\.sumstats\\.gz)")
+    trait_2_name_subgroup <- sub("_no", "", trait_2_name_subgroup)
+    trait_2_name_subgroup <- sub("_yes", "", trait_2_name_subgroup)
+    
+    # Submit rg command for same traits
+    if(trait_1_name_subgroup == trait_2_name_subgroup) {
+      
+      # Create output name
+      out <- paste0("rg/rg.", trait1_name, ".vs.", trait2_name)  
+      
+      # Generate LDSC rg command  
+      bash_command <- paste(
+        paste0("if [ ! -f ", out, ".log ]; then"),
+        "ldsc/ldsc.py \\",
+        paste0("--rg ", trait1, ",", trait2, " \\"),
+        "--ref-ld-chr ldsc/eur_w_ld_chr/ \\",
+        "--w-ld-chr ldsc/eur_w_ld_chr/ \\",
+        paste0("--out ", out),
+        "fi",  # Closing the `if` statement
+        sep = "\n"  # Ensuring each part is on a new line
+      )
+      
+      # Add bash command for this subgroup to the bash code
+      bash_script <- c(bash_script, "", bash_command)
+    }
+  }
+}
+return(bash_script)
+}
+
+
+
+# Function to generate rels vs unrels rg bash commands (only similar phenotypes need to be compared)
+generate_command_rels_vs_unrels <- function(list1, list2) {
+  
+  # Code for Slurm info
+  slurm_info <- c(
+    "#!/bin/bash",
+    "#SBATCH --job-name=\"rg\"",
+    "#SBATCH --nodes=1",
+    "#SBATCH --ntasks=1",
+    "#SBATCH --time=10:00:00",
+    "#SBATCH --partition=rome",
+    "#SBATCH --cpus-per-task=16",
+    "#SBATCH --output=\"rg\"")
+  
+  # Code to get python to work
+  load_python <- c(
+    'eval "$(conda shell.bash hook)"',
+    "conda activate /gpfs/work5/0/gusr0487/anaconda2/envs/ldsc",
+    "module purge")
+  
+  # make new bash script
+  bash_script <- c(slurm_info, "", load_python)
+  
+# Loop over all rels and unrels sumstats 
+for (i in 1:length(list1)) {
+  
+  trait1 <- list1[[i]]
+  
+  # For all traits, loop over all other traits in the list
+  for (j in 1:length(list2)) {
+    
+    trait2 <- list2[[j]]
+    
+    # Match traits
+    parts_trait1 <- unlist(strsplit(trait1, "/"))
+    trait1_name <- tail(parts_trait1, n=1)
+    trait_1_name_subgroup <- str_extract(trait1_name, "(?<=unrels\\.).*?(?=\\.LDSC\\.sumstats\\.gz)")
+    parts_trait2 <- unlist(strsplit(trait2, "/"))
+    trait2_name <- tail(parts_trait2, n=1)
+    trait_2_name_subgroup <- str_extract(trait2_name, "(?<=rels\\.).*?(?=\\.LDSC\\.sumstats\\.gz)")
+    
+    # Submit rg command for same traits
+    if(trait_1_name_subgroup == trait_2_name_subgroup) {
+      
+    # Create output name
+    out <- paste0("rg.", trait1_name, ".vs.", trait2_name)  
+    
+    # Generate LDSC rg command  
+    bash_command <- paste(
+      paste0("if [ ! -f ", out, ".log ]; then"),
+      "ldsc/ldsc.py \\",
+      paste0("--rg ", trait1, ",", trait2, " \\"),
+      "--ref-ld-chr ldsc/eur_w_ld_chr/ \\",
+      "--w-ld-chr ldsc/eur_w_ld_chr/ \\",
+      paste0("--out ", out),
+      "fi",  # Closing the `if` statement
+      sep = "\n"  # Ensuring each part is on a new line
+    )
+    
+    # Add bash command for this subgroup to the bash code
+    bash_script <- c(bash_script, "", bash_command)
+    }
+  }
+}
+  return(bash_script)
+}
+
+
+# Generate the bash commands
+bash_script_subsub              <- generate_command(subsub_list,subsub_list)                          # subsub with subsub
+bash_script_wcontrols           <- generate_command(wcontrols_list,wcontrols_list)                    # wcontrols with wcontrols
+bash_script_subsub_wcontrols    <- generate_command(subsub_list,wcontrols_list)                       # subsub with wcontrols
+bash_script_allcases            <- generate_command_allcases_vs_rest(allcases_list,subsub_list, wcontrols_list)   # Allcases rels with all other
+bash_script_subsub_unrels              <- generate_command(subsub_list_unrels,subsub_list_unrels)                          # subsub with subsub
+bash_script_wcontrols_unrels           <- generate_command(wcontrols_list_unrels,wcontrols_list_unrels)                    # wcontrols with wcontrols
+bash_script_subsub_wcontrols_unrels    <- generate_command(subsub_list_unrels,wcontrols_list_unrels)                       # subsub with wcontrols
+bash_script_allcases_unrels            <- generate_command_allcases_vs_rest(allcases_list_unrels,subsub_list_unrels, wcontrols_list_unrels)   # Allcases rels with all other
+bash_script_subsub_rels_unrels        <- generate_command_rels_vs_unrels(subsub_list_unrels,subsub_list)         # subsub rels with subsub unrels
+bash_script_wcontrols_rels_unrels     <- generate_command_rels_vs_unrels(wcontrols_list_unrels,wcontrols_list)   # wcontrols rels with wcontrols unrels
+bash_script_ext              <- generate_command(external_trait_list,external_trait_list)                          # ext with ext
+bash_script_subsub_ext              <- generate_command(subsub_list,external_trait_list)                          # subsub with ext
+bash_script_wcontrols_ext              <- generate_command(wcontrols_list,external_trait_list)                          # wcontrols with ext
+bash_script_allcases_ext              <- generate_command(allcases_list,external_trait_list)                          # wcontrols with ext
+
+# Write the bash_script to a text file
+writeLines(bash_script_subsub, "run_rg_subsub.sh")
+writeLines(bash_script_wcontrols, "run_rg_wcontrols.sh") 
+writeLines(bash_script_subsub_wcontrols, "run_rg_subsub_wcontrols.sh")
+writeLines(bash_script_allcases, "run_rg_allcases_rels.sh")
+writeLines(bash_script_subsub_unrels, "run_rg_subsub_unrels.sh")
+writeLines(bash_script_wcontrols_unrels, "run_rg_wcontrols_unrels.sh") 
+writeLines(bash_script_subsub_wcontrols_unrels, "run_rg_subsub_wcontrols_unrels.sh")
+writeLines(bash_script_allcases_unrels, "run_rg_allcases_rels_unrels.sh")
+writeLines(bash_script_subsub_rels_unrels, "run_rg_subsub_rels_unrels.sh")
+writeLines(bash_script_wcontrols_rels_unrels, "run_rg_wcontrols_rels_unrels.sh")
+writeLines(bash_script_ext, "run_rg_ext.sh")
+writeLines(bash_script_subsub_ext, "run_rg_subsub_ext.sh")
+writeLines(bash_script_wcontrols_ext, "run_rg_wcontrols_ext.sh")
+writeLines(bash_script_allcases_ext, "run_rg_allcases_ext.sh")
+           
+       
+            
+          
+
+
+
+```

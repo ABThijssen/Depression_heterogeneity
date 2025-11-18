@@ -1,0 +1,244 @@
+#############################
+## 5. Run GWAS
+## Script for GDVIS paper
+## Created by: AB Thijssen
+#############################
+
+
+Run the following commands in the terminal:
+```{bash}
+
+Rscript run_GWAS_GCTA.R
+Rscript run_GWAS_PLINK.R
+
+```
+
+
+These scripts need to be on Snellius:
+- run_GWAS_GCTA.R
+- run_GWAS_PLINK.R
+- run_GWAS_GCTA_binary.sh
+- run_GWAS_plink.sh
+
+
+run_GWAS_GCTA.R
+```{r}
+suppressMessages(suppressWarnings(library(tidyverse)))
+suppressMessages(suppressWarnings(library(data.table)))
+
+        
+#### Run GCTA GWAS ####
+
+# Select the datafiles
+datafiles <- c("subgroups_wcontrols_rels_MHQ.txt","subgroups_allcases_rels_MHQ.txt", "subgroups_subsub_rels_MHQ.txt",
+"subgroups_wcontrols_rels_MHQ_SW.txt","subgroups_allcases_rels_MHQ_SW.txt", "subgroups_subsub_rels_MHQ_SW.txt",
+"subgroups_wcontrols_rels_Nguyen.txt","subgroups_allcases_rels_Nguyen.txt", "subgroups_subsub_rels_Nguyen.txt" )
+
+
+for (datafile in datafiles) {
+
+# Path to the current datafile
+datafile_path <- paste0("data/UKB/",datafile)
+
+# Read in the current datafile
+data <- fread(datafile_path)
+
+# Get the subgroups for the current datafile (IID and FID are not subgroups)
+subgroups <- names(data) %>%
+  setdiff(c("IID", "FID"))
+
+# Split the datafile into useful information
+split_strings <- strsplit(datafile, "[_\\.]") %>% unlist()
+type <- split_strings[2] 
+rels <- split_strings[3] 
+
+# Submit bash scripts in a for loop
+for (column in 1:length(subgroups)) {
+  
+  # Create variables for each subgroup in the loop
+  mpheno <- column
+  pheno <- subgroups[column]
+  
+   
+  if (grepl("MHQ", datafile)) { 
+     # Remove prefixes 
+     pheno2 <- sub("^(ccMHQ_|ssMHQ_|allcasesMHQ_)", "", pheno)
+     out <- paste0("data/UKB/GWAS/",type,"/",rels,"/GWAS.",type, ".", rels, ".MHQ.",pheno2) 
+     } 
+  if (grepl("Nguyen", datafile)) {  
+     # Remove prefixes 
+     pheno2 <- sub("^(cc_|ss_|allcases_)", "", pheno)
+     out <- paste0("data/UKB/GWAS/",type,"/",rels,"/GWAS.",type, ".", rels,".",pheno2) }
+  
+  filename <- paste0(out,".fastGWA")
+ 
+  # Submit bash script if GWAS doesn't exist
+    if(file.exists(filename)==F) {
+    slurm_command <- paste("sbatch run_GWAS_GCTA_binary.sh", datafile_path, mpheno, out)
+    system(slurm_command)
+      print(paste(out, "submitted"))
+    } else {
+      print(paste(out,"already exists"))
+    }
+  
+  # Get the different counts (!!sym() is so it will use the value inside pheno instead of literally pheno )
+  x <- data %>% count(!!sym(pheno))
+  
+  # Check if data are dichotomous or continuous
+  
+  # For case-control: Extract cases and controls from the count function and generate the N effective
+  N_control = as.numeric(x[1,2])
+  N_case = as.numeric(x[2,2])
+  N_eff_unadjusted = 4/((1/N_case)+(1/N_control))
+  
+  # Put values in a dataframe
+  N_phenos <- data.frame(
+      N_case = N_case,
+      N_control = N_control,
+      N_total = N_case + N_control,
+      N_eff_unadjusted = N_eff_unadjusted)
+  write.table(N_phenos, paste0(out, ".N"),quote = FALSE, row.names = FALSE, sep = "\t")
+ 
+  }
+
+}
+
+```
+
+
+run_GWAS_PLINK.R
+```{r}
+
+#### Run Plink GWAS ####
+
+library(data.table)
+library(tidyverse)
+        
+# Select the datafiles
+datafiles <- c("subgroups_wcontrols_unrels_MHQ.txt","subgroups_subsub_unrels_MHQ.txt", "subgroups_allcases_unrels_MHQ.txt",
+"subgroups_wcontrols_unrels_MHQ_SW.txt","subgroups_subsub_unrels_MHQ_SW.txt", "subgroups_allcases_unrels_MHQ_SW.txt")
+
+
+for (datafile in datafiles) {
+  
+  # Path to the current datafile
+  datafile_path <- paste0("data/UKB/",datafile)
+  
+  # Read in the current datafile
+  data <- fread(datafile_path)
+  
+  # Get the subgroups for the current datafile (IID and FID are not subgroups)
+  subgroups <- names(data) %>%
+    setdiff(c("IID", "FID"))
+  
+  # Split the datafile into useful information
+  split_strings <- strsplit(datafile, "[_\\.]") %>% unlist()
+  type <- split_strings[2] 
+  rels <- split_strings[3] 
+  
+  # Submit bash scripts in a for loop
+  for (column in 1:length(subgroups)) {
+    
+    # Create variables for each subgroup in the loop
+    pheno <- subgroups[column]
+    
+    
+    
+    if (grepl("MHQ", datafile)) { 
+      # Remove prefixes 
+      pheno2 <- sub("^(ccMHQ_|ssMHQ_|allcasesMHQ_)", "", pheno)
+      out <- paste0("data/UKB/GWAS/",type,"/",rels,"/GWAS.",type, ".", rels, ".MHQ.", pheno2 ) 
+    } 
+    if (grepl("Nguyen", datafile)) {  
+      # Remove prefixes 
+      pheno2 <- sub("^(cc_|ss_|allcases_)", "", pheno)
+      out <- paste0("data/UKB/GWAS/",type,"/",rels,"/GWAS.",type, ".", rels, ".", pheno2) }
+    
+    filename <- paste0(out,".",pheno,".glm.logistic")
+   
+     # Submit bash script if GWAS doesn't exist
+    if(file.exists(filename)==F ) {
+      slurm_command <- paste("sbatch run_GWAS_plink.sh", datafile_path, pheno, out)
+      system(slurm_command)
+      print(paste(out,"submitted"))
+    } else {
+      print(paste(out,"already exists"))
+    }
+    
+    # Get the different counts (!!sym() is so it will use the value inside pheno instead of literally pheno )
+    x <- data %>% count(!!sym(pheno))
+    
+        
+      # For case-control: Extract cases and controls from the count function and generate the N effective
+      N_control = as.numeric(x[1,2])
+      N_case = as.numeric(x[2,2])
+      N_eff = 4/((1/N_case)+(1/N_control))
+      
+      # Put values in a dataframe
+      N_phenos <- data.frame(
+        N_case = N_case,
+        N_control = N_control,
+        N_total = N_case + N_control,
+        N_eff = N_eff)
+      
+    
+    write.table(N_phenos, paste0(out,".N"),quote = FALSE, row.names = FALSE, sep = "\t")
+    
+  }
+  
+}
+
+
+```
+
+
+run_GWAS_GCTA_binary.sh
+```{bash}
+#!/bin/bash
+#SBATCH --job-name="GWAS_jobs"
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --time=03:00:00
+#SBATCH --partition=rome
+#SBATCH --cpus-per-task=128
+#SBATCH --output="run_GWAS_GCTA_bin.log"
+
+GCTA/gcta64 \
+--bfile HM3/ukb_imp.HM3.EUR.v4 \
+--fastGWA-mlm-binary \
+--grm-sparse GRM/ukb_imp.HM3.EUR.v4.sp \
+--pheno $1 \
+--mpheno $2 \
+--qcovar data/UKB/age.10PCs.v2.qcov \
+--covar data/UKB/sex.array.v2.cov \
+--est-vg HE \
+--threads 128 \
+--out $3
+
+
+```
+
+run_GWAS_plink.sh
+```{bash}
+#!/bin/bash
+#SBATCH --job-name="GWAS_jobs"
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --time=03:00:00
+#SBATCH --partition=rome
+#SBATCH --cpus-per-task=128
+#SBATCH --output="run_GWAS_plink.log"
+
+
+software/plink2 \
+--bfile HM3/ukb_imp.HM3.EUR.v4 \
+--pheno $1 \
+--pheno-name $2 \
+--glm \
+--covar data/UKB/sex_array_10PCs_age.v2.cov \
+--covar-variance-standardize \
+--threads 128 \
+--1 \
+--out $3
+
+```

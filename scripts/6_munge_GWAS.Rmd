@@ -1,0 +1,217 @@
+#############################
+## 6. Munge GWAS
+## Script for GDVIS paper
+## Created by: AB Thijssen
+#############################
+
+
+Run the following commands in the terminal:
+```{bash}
+
+Rscript munge_GWAS.R
+Rscript munge_GWAS_ext.R
+
+```
+
+
+These scripts need to be on Snellius:
+- munge_GWAS.R
+- munge_GWAS_ext.R
+- munge_GWAS.sh
+
+munge_GWAS.R
+```{r}
+
+
+
+suppressMessages(suppressWarnings(library(tidyverse)))
+suppressMessages(suppressWarnings(library(data.table)))
+
+folders <- c("GWAS/wcontrols/rels/", "GWAS/subsub/rels/", "GWAS/allcases/rels/","GWAS/wcontrols/unrels/", "GWAS/subsub/unrels/", "GWAS/allcases/unrels/")
+
+
+# Loop over folders
+for (GWAS_folder in folders) { 
+  
+  # List the GWAS in the folder
+  patterns <- c("*.fastGWA", "*.glm.logistic", "*.glm.linear")
+  list <- list.files(path = GWAS_folder)
+  GWAS_list <- list[grepl(paste(patterns, collapse = "|"), list)]
+  #print(GWAS_list)
+  
+  # Loop over all the GWAS in the folder
+  for (GWAS_name in GWAS_list) {
+    
+    # Get the path and names to the GWAS
+    GWAS_path <- paste0(GWAS_folder, GWAS_name)
+    LDSC_name <- sub("fastGWA", "LDSC", GWAS_name)
+    LDSC_name <- sub("glm.linear", "LDSC", LDSC_name)
+    LDSC_name <- sub("glm.logistic", "LDSC", LDSC_name)
+    LDSC_folder <- sub("GWAS/", "", GWAS_folder)
+    out <- paste0(LDSC_folder, LDSC_name)
+    filename <- paste0(out, ".sumstats.gz")
+    
+    # Continue with script if GWAS doesn't exist
+    if (!file.exists(filename)) {
+      
+      # Make LDSC readable and remove N column, include Neff (call it N for the software)
+      if (grepl(".fastGWA", GWAS_path)) {
+        GWAS <- fread(GWAS_path) %>%
+          select(CHR, SNP, POS, A1, A2, AF1, BETA, SE, P) %>%
+          mutate(N = 1 / (2*(SE^2)*0.5*0.5*AF1*(1-AF1)))  
+      
+      # Save new GWAS
+      GWAS_path <- paste0(GWAS_folder, "LDSC_prepped/", GWAS_name, ".Neff")
+      write.table(GWAS, GWAS_path, quote = FALSE, row.names = FALSE, sep = "\t") 
+      }
+
+        
+      # Read the GWAS log file
+      logfile <- sub("fastGWA", "log", GWAS_path)
+      logfile <- sub("glm.logistic", "log", logfile)
+      logfile <- sub("glm.linear", "log", logfile)
+      file_contents <- readLines(logfile)
+      
+      # Check that logfile has same number of individuals as original data 
+      if (grepl(".fastGWA", GWAS_path)) {
+        
+        # Pattern of the line in the log file that contains the number of individuals
+        pattern <- "^(.*?)(\\d+) individuals to be included in the analysis\\.$"
+        
+        # Loop over the lines in the log file to find the one that matches the pattern
+        N_GWAS <- NULL
+        for (line in file_contents) {
+          match_index <- grep(pattern, line)
+          if (length(match_index) > 0) {
+            # Extract the captured number from the matched line
+            N_GWAS <- as.numeric(sub(pattern, "\\2", line))
+            break
+          }
+        }
+        
+      } else {
+        
+        # Pattern of the line in the log file that contains the number of individuals
+        pattern1 <- "1 binary phenotype loaded"
+        pattern_case <- "([0-9]+) cases"
+        pattern_control <- "([0-9]+) controls"
+        
+        # Loop over the lines in the log file to find the one that matches the pattern
+        N_case <- NULL
+        N_control <- NULL 
+        for (line in file_contents) {
+          match_index <- grep(pattern1, line)
+          if (length(match_index) > 0) {
+            # Extract the captured number from the matched line
+            the_line <- line
+            matches_case <- regmatches(line, regexec(pattern_case, line))
+            matches_control <- regmatches(line, regexec(pattern_control, line))
+            
+            # Extract N_case and N_controls
+            N_case <- as.numeric(matches_case[[1]][2])
+            N_control <- as.numeric(matches_control[[1]][2])
+            N_GWAS <- N_case + N_control
+            break
+          }
+        }
+      }
+      
+      # Read the N from the subgroups that went into the GWAS
+      N_file_name <- sub("fastGWA", "N", GWAS_name)
+      N_file_name <- sub("glm.linear", "N", N_file_name)
+      N_file_name <- sub("glm.logistic", "N", N_file_name)
+      N_file <- paste0(GWAS_folder, N_file_name)
+      N_phenos <- fread(N_file) %>% select(N_total) %>% as.numeric()
+      N_case <- fread(N_file) %>% select(N_case) %>% as.numeric()
+      N_eff <- fread(N_file) %>% select(N_eff) %>% as.numeric()
+
+    # If it is an allcases, check that the N's match up  
+    if (grepl("allcases", GWAS_folder)) {
+      subsub_name <- sub("allcases", "subsub", GWAS_name)
+      subsub_folder <- sub("allcases", "subsub", GWAS_folder)
+      N_file_name_subsub <- sub("fastGWA", "N", subsub_name)
+      N_file_name_subsub <- sub("glm.linear", "N", N_file_name_subsub)
+      N_file_name_subsub <- sub("glm.logistic", "N", N_file_name_subsub)
+      N_file_subsub <- paste0(subsub_folder, N_file_name_subsub)
+      N_total_subsub <- fread(N_file_subsub) %>% select(N_total) %>% as.numeric()
+      
+    } else {N_total_subsub <- N_case}
+    
+    # Make sure that the N from the GWAS logfile matches the N from the subgroups
+    if (grepl(".fastGWA", GWAS_path)) {
+      if ((N_GWAS == N_phenos) & (N_case == N_total_subsub) == TRUE) {
+      slurm_command <- paste("sbatch munge_GWAS.sh", GWAS_path, out)
+      system(slurm_command)
+      print(paste(GWAS_name, "submitted"))
+    } else {
+      print(paste("for", LDSC_name, "logfile N does not match pheno N or subsub N does not match N case!"))
+    }
+    } else { # close fast GWA
+     slurm_command <- paste("sbatch munge_GWAS_plink.sh", GWAS_path, N_eff, out)
+      system(slurm_command)
+      print(paste(GWAS_name, "submitted"))}
+    
+  } else { # Close if file does not exist
+    print(paste(filename, "already exists")) 
+  } # Close else file does not exist
+  
+} # Close loop over GWAS in folder
+
+} # Close loop over folders
+
+```
+
+
+munge_GWAS_ext.R
+```{r}
+
+suppressMessages(suppressWarnings(library(tidyverse)))
+suppressMessages(suppressWarnings(library(data.table)))
+
+# List GWASs
+GWAS_folder <- "GWAS/external_traits/"
+list <- list.files(path = GWAS_folder)
+
+# Loop over GWASs
+for (GWAS_name in list) { 
+  
+    # Get the path and names to the GWAS
+    GWAS_path <- paste0(GWAS_folder, GWAS_name)
+    LDSC_name <- sub("txt", "LDSC", GWAS_name)
+    LDSC_folder <- sub("GWAS/", "", GWAS_folder)
+    out <- paste0(LDSC_folder, LDSC_name)
+    filename <- paste0(out, ".sumstats.gz")
+
+    # Submit if GWAS doesn't exist
+    if (!file.exists(filename)) {
+    slurm_command <- paste("sbatch munge_GWAS.sh", GWAS_path, out)
+      system(slurm_command)
+    }
+}
+
+```
+
+munge_GWAS.sh
+```{bash}
+#!/bin/bash
+#SBATCH --job-name="munge_GWAS"
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --time=00:10:00
+#SBATCH --partition=rome
+#SBATCH --cpus-per-task=128
+#SBATCH --output="munge_jobs.log"
+
+# Load correct Python version
+eval "$(conda shell.bash hook)"
+conda activate /gpfs/work5/0/gusr0487/anaconda2/envs/ldsc
+module purge
+
+ldsc/munge_sumstats.py \
+  --sumstats $1 \
+  --chunksize 1000000 \
+  --merge-alleles ldsc/w_hm3.snplist \
+  --out $2
+
+
+```
